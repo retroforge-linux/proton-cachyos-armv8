@@ -10,7 +10,7 @@
 # The build is CachyOS's own arm64 one (its release.yml: configure.sh --target-arch=arm64
 # --without-nvidia-libs, then make redist), except that Makefile.in's arm64 targets drop from
 # -march=armv8.2-a -mtune=cortex-x3 to -march=armv8-a (armv8, the default) or -march=armv8.1-a
-# (armv8.1), C and Rust, and FEX is tuned for a generic CPU (built for ARMv8.1 in armv8.1). Each of
+# (armv8.1), C and Rust, and FEX is tuned for a generic CPU and keeps the CRC32 it needs. Each of
 # those edits must hit exactly the lines expected: when CachyOS changes them, the build stops here
 # instead of shipping a build for the wrong CPUs. For armv8 the LSE scan at the end is the release gate
 # either way. patches/ holds the few fixes this build adds to CachyOS's sources (README.md, Patches).
@@ -20,10 +20,9 @@ TAG=${1:?usage: build.sh <tag> <workdir> [armv8|armv8.1]}
 WORK=${2:?usage: build.sh <tag> <workdir> [armv8|armv8.1]}
 TARGET=${3:-armv8}
 case $TARGET in
-    armv8)   MARCH=armv8-a   RUSTCPU='-Ctarget-cpu=generic' FEXTUNE='-DTUNE_CPU=generic'
-             NEWER='armv8\.[1-9]' ARCH=ARMv8.0 ;;
+    armv8)   MARCH=armv8-a   RUSTCPU='-Ctarget-cpu=generic' NEWER='armv8\.[1-9]' ARCH=ARMv8.0 ;;
     armv8.1) MARCH=armv8.1-a RUSTCPU='-Ctarget-cpu=generic -Ctarget-feature=+v8.1a'
-             FEXTUNE='-DTUNE_CPU=generic -DTUNE_ARCH=armv8.1-a' NEWER='armv8\.[2-9]' ARCH=ARMv8.1 ;;
+             NEWER='armv8\.[2-9]' ARCH=ARMv8.1 ;;
     *) echo "build.sh: the target is armv8 or armv8.1, not $TARGET" >&2; exit 1 ;;
 esac
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -51,7 +50,9 @@ if [ ! -d proton ]; then
     git -C proton submodule update --init --recursive --filter=tree:0 --jobs 8
     edit proton/Makefile.in 2 "s/^\(aarch64\|arm64ec\)_CFLAGS \(:\?=\) -O2 -march=armv8\.2-a -mtune=cortex-x3\$/\1_CFLAGS \2 -O2 -march=$MARCH/"
     edit proton/Makefile.in 2 "s/^\(aarch64\|arm64ec\)_RUSTFLAGS \(:\?=\) \(.*\)-Ctarget-cpu=armv8\.2-a\$/\1_RUSTFLAGS \2 \3$RUSTCPU/"
-    edit proton/Makefile.in 1 "s/-DTUNE_CPU=none /$FEXTUNE /"
+    edit proton/Makefile.in 1 "s/-DTUNE_CPU=none /-DTUNE_CPU=generic /"
+    # FEX needs CRC32 (optional in ARMv8.0) and adds +crc itself only when CFLAGS have no -march.
+    edit proton/Makefile.in 2 "s/^FEX_\(aarch64\|arm64ec\)_CMAKE_ARGS = .*/&\nFEX_\1_CFLAGS = -march=$MARCH+crc/"
     # patches/<folder>/*.patch go into that folder of the checkout (a submodule) as commits, so its
     # version says it is patched. One that does not apply stops the build.
     for p in $(cd "$HERE/patches" && find . -name '*.patch' | sort); do

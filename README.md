@@ -8,8 +8,8 @@ CachyOS builds its arm64 Proton with `-march=armv8.2-a -mtune=cortex-x3`, so on 
 FEX components fault on the first atomic instruction, or run only through slow kernel emulation. These builds
 are CachyOS's own arm64 build (its `release.yml`: `configure.sh --target-arch=arm64 --without-nvidia-libs`,
 `make redist`) with the arm64 targets at `-march=armv8-a` or `-march=armv8.1-a` (C) and
-`-Ctarget-cpu=generic`, `+v8.1a` for ARMv8.1 (Rust), and FEX tuned for a generic CPU (built for ARMv8.1 in
-the ARMv8.1 build), plus the patches below. Everything else is CachyOS's: DXVK-Sarek
+`-Ctarget-cpu=generic`, `+v8.1a` for ARMv8.1 (Rust), and FEX tuned for a generic CPU with the CRC32 it
+needs, plus the patches below. Everything else is CachyOS's: DXVK-Sarek
 (`PROTON_DXVK_SAREK=1`), umu and umu-protonfixes, so it also runs games without the Steam client
 (`UMU_ID`), as umu-run does.
 
