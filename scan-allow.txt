@@ -1,2 +1,4 @@
 # Files whose inline LSE is accepted: <glob relative to the folder scanned> <reason>.
 share/xalia/xalia.exe prebuilt by Xalia upstream (net48-arm64-mono); runs only for apps Proton enables Xalia for
+share/xalia/SDL3.dll prebuilt by Xalia upstream (its SDL3, loaded by xalia.exe only)
+files/bin/zenity prebuilt by zenity-rs upstream (umu-protonfixes' wait dialog, since 11.0-20261203); an ARMv8.0 CPU runs its LSE through our kernel's emulation (os-build kernel patches 0025-0027)
