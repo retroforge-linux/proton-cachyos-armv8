@@ -201,6 +201,23 @@ commits, so from revision 5 (`dxvk/0001`) DXVK discarded its shader caches after
   With a debug port set at start the breakpoint was raised again forever: Metal Gear Solid V: Ground Zeroes,
   which debugs a copy of itself, never left its splash screen. By xXJSONDeruloXx, DroidDeck-Proton's
   `patches/wine-hotfixes/pending/ntdll-arm64ec-process-breakpoint-rip.patch`.
+- `wine/0017`: in x86 processes (x86-64 and 32-bit), wineserver writes what `process_vm_writev` refuses
+  through the target thread's `/proc/<pid>/task/<tid>/mem`, and where that fails, again with the thread
+  attached with ptrace: a kernel with `CONFIG_PROC_MEM_FORCE_PTRACE` (mainline's default, RetroForge's)
+  lets `/proc` ignore page protection only for the thread's tracer. FEX keeps the pages it translated code
+  from read-only, and Wine 11's wineserver writes another process's memory with `process_vm_writev`, which
+  fails with `EFAULT` on such a page: Ubisoft Connect (Assassin's Creed Mirage) stopped with "Error at
+  hooking API NtProtectVirtualMemory". With the same steps in a wineserver preload it got past the error
+  to its sign-in page on RetroForge. `0015` covers a process writing to itself, before the write; this
+  covers what reaches the server still protected, writes into other processes above all. kernelbase's
+  `WriteProcessMemory` then sends the target's FEX a flush of the range (the cross-process work list), so
+  code translated from the old bytes is dropped. Wine 10 wrote all of these through ptrace and
+  `/proc/<pid>/mem`, stopping a thread for every write; this stops one only for a write the kernel
+  refused, and in native arm64 processes nothing changes. As in Wine 10, a direct `NtWriteVirtualMemory`
+  to a page that is read-only for Windows succeeds in those processes, where Windows returns
+  `STATUS_PARTIAL_COPY` (`WriteProcessMemory` itself refuses such pages first). After DroidDeck PR 1163
+  (maxjivi05), which does the `/proc/<pid>/mem` write from a preload in wineserver. Not in WineHQ master
+  or Valve's Wine (`experimental_11.0`) as of 2026-12-17.
 
 The patches from Armada (armada-os/armada main 5480ee9d, `packages/armada-proton/patches/`) and DroidDeck
 (Droid-Deck/DroidDeck, DroidDeck-Proton) keep their authors and dates; Armada's files without an author

@@ -11,7 +11,8 @@
 #    arguments from the right slot, Wine's processor count stays (patches/FEX/0001-0003), and FEX's
 #    74270a77e: a suspended 32-bit thread no longer keeps FEX's thread creation mutex (0004).
 # 8: Proton's FEX config locks split atomics (patches/proton/0001).
-#    Wine: ARM64EC fixes from Armada and DroidDeck (patches/wine/0002-0016).
+#    Wine: ARM64EC fixes from Armada and DroidDeck (patches/wine/0002-0016), and wineserver writes
+#    pages FEX write-protected, which process_vm_writev refuses, through /proc (patches/wine/0017).
 #    FEX: fixes from Armada (patches/FEX/0005-0017), with the exit hang of 0004 fixed (0013-0015),
 #    and its disk cache keyed on its commit, which build.sh now keeps from build to build.
 #    vkd3d-proton: fair scheduling for UE5 Nanite, feature levels up to 12_2 on Turnip

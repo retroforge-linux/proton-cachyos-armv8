@@ -1,0 +1,88 @@
+From c859718abe646015584fddeec3d69ae28f45dae2 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 17 Dec 2026 02:49:47 -0800
+Subject: [PATCH] server: Write pages an emulator write-protected through
+ /proc.
+
+An emulator running x86 code on ARM64 keeps the pages it translated
+code from read-only, to notice when the code changes. The process may
+still write them, but process_vm_writev() fails with EFAULT on them,
+so hooks written into ntdll with WriteProcessMemory() failed: Ubisoft
+Connect stopped with "Error at hooking API NtProtectVirtualMemory".
+Before process_vm_writev(), Wine wrote through ptrace and
+/proc/<pid>/mem, which ignore page protection.
+
+In x86 processes on ARM64, write what process_vm_writev() refused
+through the thread's /proc mem file, and where the kernel lets that
+ignore page protection only for the thread's tracer
+(CONFIG_PROC_MEM_FORCE_PTRACE), again with the thread attached.
+
+DroidDeck PR 1163 does the same /proc write from a wineserver preload.
+---
+ server/ptrace.c | 43 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 43 insertions(+)
+
+diff --git a/server/ptrace.c b/server/ptrace.c
+index 6016e21..0217846 100644
+--- a/server/ptrace.c
++++ b/server/ptrace.c
+@@ -378,6 +378,43 @@ static int read_process_memory_vm( struct thread *thread, client_ptr_t ptr, data
+ #endif
+ 
+ #ifdef HAVE_PROCESS_VM_WRITEV
++/* an emulator running x86 code on ARM64 keeps the pages it translated code from read-only,
++ * to notice when the code changes, although the process may write them */
++static int is_emulated_process( struct process *process )
++{
++    return native_machine == IMAGE_FILE_MACHINE_ARM64 &&
++           (process->machine == IMAGE_FILE_MACHINE_AMD64 || process->machine == IMAGE_FILE_MACHINE_I386);
++}
++
++/* write through the thread's /proc mem file, which ignores page protection where the kernel allows it */
++static data_size_t write_thread_mem( struct thread *thread, client_ptr_t ptr, data_size_t size, const char *src )
++{
++    char procmem[48];
++    ssize_t ret;
++    int fd;
++
++    snprintf( procmem, sizeof(procmem), "/proc/%d/task/%d/mem", thread->unix_pid, thread->unix_tid );
++    if ((fd = open( procmem, O_WRONLY )) == -1) return 0;
++    ret = pwrite( fd, src, size, ptr );
++    close( fd );
++    return max( ret, 0 );
++}
++
++/* write what process_vm_writev() refused through /proc, as Wine did before it used process_vm_writev();
++ * the kernel may ignore page protection there only for the thread's tracer (CONFIG_PROC_MEM_FORCE_PTRACE) */
++static data_size_t write_process_memory_proc( struct thread *thread, client_ptr_t ptr, data_size_t size,
++                                              const char *src )
++{
++    data_size_t done = write_thread_mem( thread, ptr, size, src );
++
++    if (done < size && suspend_for_ptrace( thread ))
++    {
++        done += write_thread_mem( thread, ptr + done, size - done, src + done );
++        resume_after_ptrace( thread );
++    }
++    return done;
++}
++
+ static int write_process_memory_vm( struct thread *thread, client_ptr_t ptr, data_size_t size, const char *src,
+                                     data_size_t *written )
+ {
+@@ -401,6 +438,12 @@ static int write_process_memory_vm( struct thread *thread, client_ptr_t ptr, dat
+         not_supported = 1;
+         return -1;
+     }
++    /* process_vm_writev() fails with EFAULT on a read-only page, or stops short of one */
++    if ((len >= 0 || errno == EFAULT) && len < (ssize_t)size && is_emulated_process( thread->process ))
++    {
++        if (len < 0) len = 0;
++        len += write_process_memory_proc( thread, ptr + len, size - len, src + len );
++    }
+ 
+     if (written) *written = max( len, 0 );
+     if (len != size) set_error( STATUS_PARTIAL_COPY );
+-- 
+2.56.1
+
