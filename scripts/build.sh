@@ -54,12 +54,16 @@ if [ ! -d proton ]; then
     # FEX needs CRC32 (optional in ARMv8.0) and adds +crc itself only when CFLAGS have no -march.
     edit proton/Makefile.in 2 "s/^FEX_\(aarch64\|arm64ec\)_CMAKE_ARGS = .*/&\nFEX_\1_CFLAGS = -march=$MARCH+crc/"
     # patches/<folder>/*.patch go into that folder of the checkout (a submodule) as commits, so its
-    # version says it is patched. One that does not apply stops the build.
+    # version says it is patched; patches/proton/ goes into the checkout itself. One that does not
+    # apply stops the build. --keep-cr: some files have CRLF line ends (FEX_Config.json), and so do
+    # their patches.
     for p in $(cd "$HERE/patches" && find . -name '*.patch' | sort); do
         p=${p#./}
+        dir=$(dirname "$p")
+        [ "$dir" = proton ] && dir=.
         if ! GIT_COMMITTER_NAME=build.sh GIT_COMMITTER_EMAIL=build.sh@invalid \
-                git -C "proton/$(dirname "$p")" am --keep-non-patch -q "$HERE/patches/$p"; then
-            echo "build.sh: patches/$p does not apply to proton/$(dirname "$p"): refresh it for $TAG" >&2
+                git -C "proton/$dir" am --keep-non-patch --keep-cr -q "$HERE/patches/$p"; then
+            echo "build.sh: patches/$p does not apply to proton/$dir: refresh it for $TAG" >&2
             exit 1
         fi
     done

@@ -16,7 +16,8 @@ needs, plus the patches below. Everything else is CachyOS's: DXVK-Sarek
 ## Patches
 
 `patches/<folder>/*.patch` go into that folder of CachyOS's checkout (a submodule) as commits, in name
-order, before the build. One that no longer applies stops the build.
+order, before the build; `patches/proton/` goes into the checkout itself. One that no longer applies stops
+the build.
 
 - `extras/dxvk-sarek/0001`: DXVK-Sarek's DXGI makes swap chains for vkd3d-proton. Sarek's DXGI took only
   devices offering Wine's `IWineDXGISwapChainFactory`, which vkd3d-proton dropped in 2.8 for DXVK 2.x's
@@ -63,6 +64,15 @@ order, before the build. One that no longer applies stops the build.
   can hang the process's exit (6 of 6 in its test): the exiting thread holds that mutex while it suspends
   the others, and one waiting for the mutex in a notification takes the suspend only once it has it.
   Armada's fix for that (its `FEX/0015`, with `0013` and `0014`) needs its other WOW64 patches and is not here.
+- `proton/0001`: Proton's `FEX_Config.json` turns on FEX's `StrictInProcessSplitLocks`. arm64 has no atomic
+  that crosses a 16-byte boundary, so an x86 one that does is emulated as two halves, which tear when threads
+  race on it; with this on, the kernel's unaligned-atomic emulation does only those under one lock. Mafia:
+  Definitive Edition froze at start when a critical section's counter tore (Armada). A game's own FEX config
+  can still turn it off. From Armada (`.../proton/0009`, commit 41a7dbda). It needs the kernel side:
+  RetroForge's kernel patch 0020 with Armada's fixes to its strict mode (a mutex instead of a semaphore, page
+  faults resolved outside the lock, the first half undone when the second cannot be stored), made separately
+  in os-build. Without them strict mode serialises on a semaphore and is slow (Armada: four threads making
+  80,000 split increments, 489-490 ms on the semaphore, 57-59 ms with the fixes).
 - `vkd3d-proton/0001`: vkd3d-proton copies 192-byte descriptors, and stays on descriptor sets when a driver
   reports a descriptor size it has no copy routine for. RetroForge's Turnip gives the Adreno 650 8-bit storage
   (DXVK 3 needs it), which takes three descriptors per storage buffer there: 192 bytes. vkd3d-proton's copy
