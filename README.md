@@ -18,6 +18,10 @@ needs, plus the patches below. Everything else is CachyOS's: DXVK-Sarek
 `patches/<folder>/*.patch` go into that folder of CachyOS's checkout (a submodule) as commits, in name
 order, before the build; `patches/proton/` goes into the checkout itself. One that no longer applies stops
 the build.
+Each is committed with its own date as the commit date, so a patched component's commit depends only on
+CachyOS's pin and its folder here, and is the same in every build: FEX keys its disk cache on it
+(`FEX/0010`), DXVK its shader caches on its version (`git describe`). Until revision 8 each build made new
+commits, so from revision 5 (`dxvk/0001`) DXVK discarded its shader caches after every update.
 
 - `extras/dxvk-sarek/0001`: DXVK-Sarek's DXGI makes swap chains for vkd3d-proton. Sarek's DXGI took only
   devices offering Wine's `IWineDXGISwapChainFactory`, which vkd3d-proton dropped in 2.8 for DXVK 2.x's
@@ -63,7 +67,45 @@ the build.
   Unity game playing video froze in 5 of 12 runs). In FEX main, not in FEX-2612.1. Armada found that it alone
   can hang the process's exit (6 of 6 in its test): the exiting thread holds that mutex while it suspends
   the others, and one waiting for the mutex in a notification takes the suspend only once it has it.
-  Armada's fix for that (its `FEX/0015`, with `0013` and `0014`) needs its other WOW64 patches and is not here.
+  `0013`-`0015` fix that.
+- `FEX/0005`: when FEX is refused an instruction fetch, it asks Windows about the exact byte before raising
+  the fault, and if the memory is executable tracks it and runs the code: not every mapping or protection
+  change reaches FEX's notifications, so its executable ranges could miss code. Diablo II: Resurrected hung
+  at launch, Call of Duty: Black Ops III failed to start (with `wine/0005`, `0006`) (Armada). An instruction
+  that runs onto an inaccessible page now faults at the first byte it cannot read, even when the zero read
+  in its place makes it invalid: that is DroidDeck's `tools/fex/patches/0050` (Helldivers 2, whose
+  protection unlocks the page a fault names, stayed on its loading screen), which does not apply on top of
+  this one and is not carried. From Armada (`.../FEX/0001`), which replaces DroidDeck-Proton's FEX `0003` and
+  `0006`. Neither this nor `0006`-`0017` is in FEX main as of 2026-12-16.
+- `FEX/0006`: DIV and IDIV by zero raise the divide error, as on x86; arm64's divide returns 0. Enigma
+  Protector divides by zero on purpose and quits when no exception follows: Breath of Fire IV closed right
+  after Game Start (Armada). `FEX_RAISEDIVIDEERRORS=0` turns it off. From Armada (`.../FEX/0004`), after the
+  reference patch in FEX issue #6097.
+- `FEX/0007`-`0011`: Java games. HotSpot rewrites compiled code while other threads may run it. A jump to
+  itself, HotSpot's guard while it patches, leaves the block, so the spinning thread sees the rewrite
+  (`0007`: Slay the Spire hung on Steam's launch screen). Code pages are write-protected before they are
+  decoded (`0008`) and before a cached block's code is hashed (`0009`), so a write racing the decode
+  invalidates the block instead of leaving one built from half-patched bytes in use (Slay the Spire crashed
+  in compiled code), and an exit is not linked to a block invalidated in between (`0011`). Armada: Slay the
+  Spire reached its menu in 10 of 10 launches, against 5 of 8. `0010` keys FEX's disk cache on FEX's
+  commit: the cache replays blocks without compiling them again, so code cached by a FEX without these
+  fixes (or `0006`'s check) would keep their bugs. FEX prunes a game's cache of other commits when the game starts;
+  with build.sh's commit dates (above) that happens when CachyOS's FEX or `patches/FEX/` change, not at
+  every release, and the ARMv8.0 and ARMv8.1 builds share the cache. build.sh stops if Proton's Makefile
+  no longer passes FEX that commit. From Armada (`.../FEX/0006`-`0010`).
+- `FEX/0012`-`0015`: `0012` adds a notification for writes a process makes to its own memory, which
+  `wine/0015` calls: before the write it drops the code translated from the target pages and makes them
+  writable (Gunfire Reborn). In 32-bit processes `0013` locks the JIT context around that notification's
+  mutexes, as `0004` does for the others; `0014` leaves the context locked for notifications run during
+  block compilation; `0015` lets a notification waiting for the thread creation mutex take a due suspend,
+  so the exiting thread holding it no longer waits for that thread forever (Armada: 6 of 6 processes hung at
+  exit with `0004` alone, none of 60 with these). From Armada (`.../FEX/0011`, `0013`-`0015`).
+- `FEX/0016`: a read of zero bytes no longer invalidates code; with a null buffer FEX took it for a flush of
+  the whole process. Dungeons & Dragons Online makes thousands while loading its world: 10-20 s to enter
+  it, 3-5 s with the patch (Armada, after K11MCH1's diagnosis). From Armada (`.../FEX/0023`).
+- `FEX/0017`: a retired code buffer's block-link pages are freed again; FEX-2511's allocator change leaked
+  them at every code buffer replacement, and the DDO updater grew to about 9 GB of RAM and swap instead of
+  1.7 GB (Armada). From Armada (`.../FEX/0024`).
 - `proton/0001`: Proton's `FEX_Config.json` turns on FEX's `StrictInProcessSplitLocks`. arm64 has no atomic
   that crosses a 16-byte boundary, so an x86 one that does is emulated as two halves, which tear when threads
   race on it; with this on, the kernel's unaligned-atomic emulation does only those under one lock. Mafia:

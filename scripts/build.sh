@@ -56,13 +56,16 @@ if [ ! -d proton ]; then
     # patches/<folder>/*.patch go into that folder of the checkout (a submodule) as commits, so its
     # version says it is patched; patches/proton/ goes into the checkout itself. One that does not
     # apply stops the build. --keep-cr: some files have CRLF line ends (FEX_Config.json), and so do
-    # their patches.
+    # their patches. Each commit is dated by its patch, so a patched component's commit is the same in
+    # every build of the same patches on the same CachyOS pin: FEX keys its disk cache on it
+    # (patches/FEX/0010), DXVK its shader cache on its version (git describe).
     for p in $(cd "$HERE/patches" && find . -name '*.patch' | sort); do
         p=${p#./}
         dir=$(dirname "$p")
         [ "$dir" = proton ] && dir=.
         if ! GIT_COMMITTER_NAME=build.sh GIT_COMMITTER_EMAIL=build.sh@invalid \
-                git -C "proton/$dir" am --keep-non-patch --keep-cr -q "$HERE/patches/$p"; then
+                git -C "proton/$dir" am --keep-non-patch --keep-cr --committer-date-is-author-date \
+                    --no-gpg-sign -q "$HERE/patches/$p"; then
             echo "build.sh: patches/$p does not apply to proton/$dir: refresh it for $TAG" >&2
             exit 1
         fi
@@ -77,6 +80,15 @@ if grep -n "$NEWER\|cortex-x" proton/Makefile.in proton/extras/*.mk; then
     echo "build.sh: Makefile rules above target CPUs newer than $ARCH: refresh build.sh for $TAG" >&2
     exit 1
 fi
+# FEX keys its disk cache on the commit Proton passes it (patches/FEX/0010). Should Proton stop passing the
+# patched commit, games would replay code cached by builds without the patches that changed it.
+for line in 'git -C $(SRCDIR)/FEX rev-parse --short=7 HEAD > $(FEX_SRC)/.git_rev' \
+        '-DOVERRIDE_HASH=$$(cat $(FEX_SRC)/.git_rev)'; do
+    if ! grep -qF -- "$line" proton/Makefile.in; then
+        echo "build.sh: Makefile.in no longer passes FEX its commit ('$line'): refresh build.sh for $TAG" >&2
+        exit 1
+    fi
+done
 
 mkdir -p build
 cd build
