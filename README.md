@@ -34,6 +34,29 @@ order, before the build. One that no longer applies stops the build.
   in another format of the family, before or after the texture's first use, moves it to storage that takes
   the whole family, contents included (DXVK's `ensureImageCompatibility`), so no view reads wrong. Sarek's
   `0001` is not needed here: upstream DXVK makes swap chains for vkd3d-proton already.
+- `FEX/0001`: FEX's disk cache copies only the guest code it decoded when it stores a block. It copied the
+  block's whole span, which with Multiblock can take in pages the decoder never read, unmapped or no-access
+  ones included; the copy faulted with FEX's code invalidation lock held, and the game crashed or hung (FEX
+  issue #6141, item 2: Overwatch; West of Loathing under Valve's FEX tool; Diablo II: Resurrected's black
+  screen in Armada). This Proton runs FEX with both on (`FEX_DISKCACHE=1`, `FEX_Config.json`'s Multiblock).
+  Bytes outside the decoded ranges are never compared, so blocks cached before stay valid. From Armada
+  (`packages/armada-proton/patches/FEX/0002`); DroidDeck's `tools/fex/patches/0039` is the same change. Not
+  in FEX main as of 2026-12-16 (9e48af43).
+- `FEX/0002`: ARM64EC code called from x64 code whose RSP was 8 bytes off 16-byte alignment reads its stack
+  arguments from the right slot. FEX left x4, where entry thunks read them from, on the return address, so
+  every stack argument was one slot early. Protected games' direct system calls are made that way (FEX issue
+  #6015): Immortals Fenyx Rising froze at its calibration screen (Armada), STAR WARS Squadrons ran into its
+  own unpatched code (DroidDeck). From Armada (`.../FEX/0003`); DroidDeck's `0049` is the same fix. Not in
+  FEX main as of 2026-12-16.
+- `FEX/0003`: FEX leaves Wine's processor count (`SYSTEM_CPU_INFORMATION.MaximumProcessors`, which
+  `GetSystemInfo` returns) as Wine set it. FEX-2611 set it to CPUID leaf 1's count plus one, one more than
+  `SystemBasicInformation` and the affinity mask report: Dyson Sphere Program overflowed its stack (FEX issue
+  #6228), Divinity: Original Sin Enhanced Edition crashed at start (Armada). FEX's fix (0188aff2b, in
+  FEX-2612.1) drops the plus one; this one, from Armada (`.../FEX/0005`), drops FEX's value, so the count is
+  always Wine's own for the process (`WINE_CPU_TOPOLOGY` included), as `SystemBasicInformation` and the
+  affinity masks give it. FEX's CPUID count is the number of processor keys wineboot wrote when the session
+  started, the same number unless the topology changed since. Once CachyOS's FEX has FEX's fix this stops
+  applying: drop it.
 - `vkd3d-proton/0001`: vkd3d-proton copies 192-byte descriptors, and stays on descriptor sets when a driver
   reports a descriptor size it has no copy routine for. RetroForge's Turnip gives the Adreno 650 8-bit storage
   (DXVK 3 needs it), which takes three descriptors per storage buffer there: 192 bytes. vkd3d-proton's copy
@@ -47,6 +70,10 @@ order, before the build. One that no longer applies stops the build.
   Elite: 334 calls a minute, udisksd at 5.2% of a core; 59 a minute (1.0%) once RetroForge's powerd
   stopped polling systemd every 3 s, the rest from NetworkManager scans and fan telemetry. With the patch
   only udisks2's own changes reach it. Not in WineHQ master or Valve's Wine as of 2026-11-27.
+
+The FEX patches from Armada (armada-os/armada main 5480ee9d, by virtudude) keep its author and dates. Armada
+and DroidDeck both work with AI coding agents (each has an `AGENTS.md`), so these may be AI-assisted: they
+are carried here, not sent to FEX, which takes no AI-written code.
 
 ## Releases
 
