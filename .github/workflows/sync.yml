@@ -14,6 +14,11 @@ on:
         description: 'Proton-CachyOS tag to build (empty: its newest release)'
         required: false
         default: ''
+      publish:
+        description: 'Publish the release (devices follow the newest release); off: a test build, kept as run artifacts'
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -131,6 +136,8 @@ jobs:
 
   release:
     needs: [plan, build]
+    # A manual run with publish off is a test build: its tarballs stay as the run's artifacts (3 days).
+    if: github.event_name != 'workflow_dispatch' || inputs.publish
     runs-on: ubuntu-24.04
     env:
       TAG: ${{ needs.plan.outputs.tag }}
