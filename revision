@@ -8,5 +8,6 @@
 #    Adreno 6xx (patches/dxvk/0001).
 # 6: vkd3d-proton copies 192-byte descriptors (patches/vkd3d-proton/0001).
 # 7: FEX's disk cache stores only decoded guest code, ARM64EC reads a misaligned x64 caller's stack
-#    arguments from the right slot, and Wine's processor count stays (patches/FEX/0001-0003).
+#    arguments from the right slot, Wine's processor count stays (patches/FEX/0001-0003), and FEX's
+#    74270a77e: a suspended 32-bit thread no longer keeps FEX's thread creation mutex (0004).
 7

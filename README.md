@@ -57,6 +57,12 @@ order, before the build. One that no longer applies stops the build.
   affinity masks give it. FEX's CPUID count is the number of processor keys wineboot wrote when the session
   started, the same number unless the topology changed since. Once CachyOS's FEX has FEX's fix this stops
   applying: drop it.
+- `FEX/0004`: FEX's 74270a77e (FEX issue #6216), as is: in a 32-bit game, a thread suspended inside one of
+  FEX's memory notifications no longer keeps FEX's thread creation mutex and hangs the process (a 32-bit
+  Unity game playing video froze in 5 of 12 runs). In FEX main, not in FEX-2612.1. Armada found that it alone
+  can hang the process's exit (6 of 6 in its test): the exiting thread holds that mutex while it suspends
+  the others, and one waiting for the mutex in a notification takes the suspend only once it has it.
+  Armada's fix for that (its `FEX/0015`, with `0013` and `0014`) needs its other WOW64 patches and is not here.
 - `vkd3d-proton/0001`: vkd3d-proton copies 192-byte descriptors, and stays on descriptor sets when a driver
   reports a descriptor size it has no copy routine for. RetroForge's Turnip gives the Adreno 650 8-bit storage
   (DXVK 3 needs it), which takes three descriptors per storage buffer there: 192 bytes. vkd3d-proton's copy
