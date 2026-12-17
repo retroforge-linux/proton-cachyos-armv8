@@ -86,10 +86,67 @@ the build.
   Elite: 334 calls a minute, udisksd at 5.2% of a core; 59 a minute (1.0%) once RetroForge's powerd
   stopped polling systemd every 3 s, the rest from NetworkManager scans and fan telemetry. With the patch
   only udisks2's own changes reach it. Not in WineHQ master or Valve's Wine as of 2026-11-27.
+- `wine/0002`: `GetNativeSystemInfo` in an x86-64 process on arm64 reports an AMD64 machine, as Windows does
+  (WineHQ c5a96a0b, by Brendan Shanks; not in CachyOS's Wine; via Armada's `.../wine/0001`). EA's Steam
+  launcher then injects its overlay through kernel32's native `LoadLibraryW`, which `0013` redirects: the two
+  go together.
+- `wine/0003`: the x86-64 half of ARM64EC exception dispatch hands `Wow64PrepareForException` the exception
+  record at the offset it now has; `KiUserExceptionDispatcher`'s context grew from 0x4d0 to 0x670 bytes
+  (a721639db8) and the hook got a pointer into the context. Diablo II: Resurrected's loader stopped at a
+  breakpoint (Armada, with `FEX/0005`). WineHQ master has the same line. From Armada (`.../wine/0002`).
+- `wine/0004`: ARM64EC's `NtGetContextThread` fails a NULL context with `STATUS_ACCESS_VIOLATION`, as Windows
+  does, instead of faulting in ntdll: Crash Bandicoot N. Sane Trilogy calls `GetThreadContext` that way
+  seven seconds after its title screen and died. By 66sam (DroidDeck-Proton PR 24), via Armada
+  (`.../wine/0003`).
+- `wine/0005`, `wine/0006`: a hybrid DLL mapped again as an image gets the ARM64EC dispatch pointers of the
+  loaded copy at that address, read past guard pages (`0006`). Call of Duty: Black Ops III's Arxan maps
+  gdi32.dll a second time and calls through the copy, whose pointers were 0: it jumped to address 0 about
+  20 s after start (Armada, with `FEX/0005`). `0005` by McDonaldsVibecoder (DroidDeck-Proton PR 34), `0006`
+  Armada's; via Armada (`.../wine/0004`, `0005`).
+- `wine/0007`: dinput's `GetDeviceState` gets a hybrid patchable thunk on ARM64EC, so an x86-64 hook written
+  over it does not overwrite ARM64EC code: RE Engine games with REFramework (Monster Hunter Rise, Resident
+  Evil 2) crashed. From Valve's Proton issue 10167, via Armada (`.../wine/0006`).
+- `wine/0008`: Valve's msi hack that reports Windows Server 2003 to some games' Visual C++ redist installers,
+  so they install Microsoft's UCRT, is kept to 32-bit packages on arm64. The x64 redist put its x64
+  ucrtbase.dll into system32 over the ARM64X one Wine's arm64 programs load, and Halo: The Master Chief
+  Collection and Age of Empires: Definitive Edition exited at launch after their first-run install; x64 games
+  use Wine's UCRT instead. From Armada (`.../wine/0010`).
+- `wine/0009`-`0011`: Ubisoft Connect's overlay in Immortals Fenyx Rising. `0010` gives winevulkan's loader
+  functions hybrid patchable thunks: the overlay wrote an x86-64 jump over the ARM64EC
+  `vkEnumeratePhysicalDevices` and the game stopped on an illegal instruction. `0011` starts an ARM64EC
+  thread 0x30 below its stack base, as x86-64 starts 0x28 below: the overlay's loader, run on the game's
+  redirected first thread, stores into its caller's home space above it. `0009` reverts Valve's HACK that
+  allocates 64-bit thread stacks higher (afecae015, marked to be reconsidered; the game it was for,
+  CodeWeavers bug 21305, is not known): it maps memory above the stack, so that store went unnoticed, and
+  Armada tested `0010` and `0011` without it. From Armada (`.../wine/0020`-`0022`).
+- `wine/0012`: ARM64EC's call checker follows x86-64 jumps (`jmp rel8`, `rel32`, `*disp32(%rip)`) to EC
+  code, so a function an ARM64EC Detours hooked over its fast-forward sequence is not run through the
+  emulator twice (about 420 instead of 30 ns a call). Cyberpunk 2077 with Vela's OptiScaler, which hooks
+  winevulkan that way once `0010` makes it patchable, faulted in `vkGetPhysicalDeviceQueueFamilyProperties`.
+  Needs `0010`. From Armada (`.../wine/0024`).
+- `wine/0013`: in an x86-64 process, each named native export of a hybrid module jumps to the EC export of
+  the same name, since native code never runs there: EA's Steam launcher started Star Wars Jedi: Fallen
+  Order's overlay thread at kernel32's native `LoadLibraryW`, read from the DLL file, once `0002` reports an
+  AMD64 machine, and the game crashed. About 4 MB of patched pages per x64 process;
+  `PROTON_NO_EXPORT_REDIRECT=1` turns it off. From Armada (`.../wine/0025`).
+- `wine/0014`: a `syscall` instruction in x86-64 code no longer overwrites the two slots above rsp, and
+  returns with rcx and r11 as the instruction leaves them: Denuvo in Beyond Good & Evil 20th Anniversary
+  Edition makes inline system calls and jumped to 0 about 10 s after start. From Armada (`.../wine/0026`).
+- `wine/0015`: `NtWriteVirtualMemory` on the current process tells FEX before and after the write
+  (`FEX/0012`), which makes the code pages it write-protected writable for it and drops their translations.
+  Wine writes from the server with `process_vm_writev`, which failed on such pages, and Gunfire Reborn's
+  protector, which hooks ntdll that way, closed the game at start. From Armada (`.../wine/0027`).
+- `wine/0016`: the ARM64EC process breakpoint's handler steps over its `brk` through the context's Rip (0xf8
+  in the AMD64-layout context ARM64EC handlers get) instead of 0x108, which there is in the FP save area.
+  With a debug port set at start the breakpoint was raised again forever: Metal Gear Solid V: Ground Zeroes,
+  which debugs a copy of itself, never left its splash screen. By xXJSONDeruloXx, DroidDeck-Proton's
+  `patches/wine-hotfixes/pending/ntdll-arm64ec-process-breakpoint-rip.patch`.
 
-The FEX patches from Armada (armada-os/armada main 5480ee9d, by virtudude) keep its author and dates. Armada
-and DroidDeck both work with AI coding agents (each has an `AGENTS.md`), so these may be AI-assisted: they
-are carried here, not sent to FEX, which takes no AI-written code.
+The patches from Armada (armada-os/armada main 5480ee9d, `packages/armada-proton/patches/`) and DroidDeck
+(Droid-Deck/DroidDeck, DroidDeck-Proton) keep their authors and dates; Armada's files without an author
+line are virtudude's, dated by the Armada commit that added them. Armada and DroidDeck both work with AI
+coding agents (each has an `AGENTS.md`), so their own patches may be AI-assisted: they are carried here, not
+sent upstream (FEX takes no AI-written code).
 
 ## Releases
 

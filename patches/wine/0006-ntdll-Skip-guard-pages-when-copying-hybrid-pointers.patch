@@ -1,0 +1,35 @@
+From 3e417f3e09c20def80cd49ec9cf5876bec246d45 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Mon, 30 Nov 2026 21:34:22 -0500
+Subject: [PATCH] ntdll: Skip guard pages when copying hybrid pointers.
+
+Reading a guard page from inside the uninterrupted section faults.
+---
+ dlls/ntdll/unix/virtual.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index c6867d9..7a264c3 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -3112,7 +3112,7 @@ static void copy_arm64ec_hybrid_pointers( struct file_view *view, IMAGE_NT_HEADE
+         return;
+     if (!(loaded_view = find_view( loaded, 0 )) || loaded_view->base != loaded) return;
+     if (!(loaded_view->protect & SEC_IMAGE) || loaded_view->size != view->size) return;
+-    if ((get_page_vprot( loaded ) & (VPROT_COMMITTED | VPROT_READ)) != (VPROT_COMMITTED | VPROT_READ)) return;
++    if ((get_page_vprot( loaded ) & (VPROT_COMMITTED | VPROT_READ | VPROT_GUARD)) != (VPROT_COMMITTED | VPROT_READ)) return;
+     loaded_dos = (const IMAGE_DOS_HEADER *)loaded;
+     if (loaded_dos->e_magic != IMAGE_DOS_SIGNATURE ||
+         loaded_dos->e_lfanew + sizeof(*loaded_nt) > page_mask + 1) return;
+@@ -3129,7 +3129,7 @@ static void copy_arm64ec_hybrid_pointers( struct file_view *view, IMAGE_NT_HEADE
+ 
+         rva = *(const ULONG *)(metadata + fields[i]);
+         if (!rva || rva > view->size - sizeof(void *) || (rva & (sizeof(void *) - 1))) continue;
+-        if ((get_page_vprot( loaded + rva ) & (VPROT_COMMITTED | VPROT_READ)) != (VPROT_COMMITTED | VPROT_READ))
++        if ((get_page_vprot( loaded + rva ) & (VPROT_COMMITTED | VPROT_READ | VPROT_GUARD)) != (VPROT_COMMITTED | VPROT_READ))
+             continue;
+         dst = (void **)(base + rva);
+         src = (void *const *)(loaded + rva);
+-- 
+2.56.1
+

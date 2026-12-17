@@ -11,4 +11,5 @@
 #    arguments from the right slot, Wine's processor count stays (patches/FEX/0001-0003), and FEX's
 #    74270a77e: a suspended 32-bit thread no longer keeps FEX's thread creation mutex (0004).
 # 8: Proton's FEX config locks split atomics (patches/proton/0001).
+#    Wine: ARM64EC fixes from Armada and DroidDeck (patches/wine/0002-0016).
 8
