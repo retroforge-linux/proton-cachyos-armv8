@@ -14,4 +14,6 @@
 #    Wine: ARM64EC fixes from Armada and DroidDeck (patches/wine/0002-0016).
 #    FEX: fixes from Armada (patches/FEX/0005-0017), with the exit hang of 0004 fixed (0013-0015),
 #    and its disk cache keyed on its commit, which build.sh now keeps from build to build.
+#    vkd3d-proton: fair scheduling for UE5 Nanite, feature levels up to 12_2 on Turnip
+#    (patches/vkd3d-proton/0002-0003); DXVK: buffered shader cache reads (patches/dxvk/0002-0003).
 8

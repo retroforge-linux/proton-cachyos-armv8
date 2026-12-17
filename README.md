@@ -39,6 +39,13 @@ commits, so from revision 5 (`dxvk/0001`) DXVK discarded its shader caches after
   in another format of the family, before or after the texture's first use, moves it to storage that takes
   the whole family, contents included (DXVK's `ensureImageCompatibility`), so no view reads wrong. Sarek's
   `0001` is not needed here: upstream DXVK makes swap chains for vkd3d-proton already.
+- `dxvk/0002`, `dxvk/0003`: DXVK reads its shader cache's lookup table and each shader's metadata through a
+  4 KiB buffer instead of a seek and a read per field: Ori and the Will of the Wisps made nearly two million
+  reads on its graphics thread at a warm start, which went from 56.2 to 46.4 s (Armada). `0003` checks each
+  record against the file's size when the table is read and, when a cached shader fails to load, keeps the
+  table other threads may still be using and ignores it while writing a new cache, where DXVK cleared it;
+  `0002`'s stricter reader brings those cases out, and Armada carries the two together. From Armada
+  (`.../dxvk/0001`, `0002`).
 - `FEX/0001`: FEX's disk cache copies only the guest code it decoded when it stores a block. It copied the
   block's whole span, which with Multiblock can take in pages the decoder never read, unmapped or no-access
   ones included; the copy faulted with FEX's code invalidation lock held, and the game crashed or hung (FEX
@@ -89,10 +96,10 @@ commits, so from revision 5 (`dxvk/0001`) DXVK discarded its shader caches after
   in compiled code), and an exit is not linked to a block invalidated in between (`0011`). Armada: Slay the
   Spire reached its menu in 10 of 10 launches, against 5 of 8. `0010` keys FEX's disk cache on FEX's
   commit: the cache replays blocks without compiling them again, so code cached by a FEX without these
-  fixes (or `0006`'s check) would keep their bugs. FEX prunes a game's cache of other commits when the game starts;
-  with build.sh's commit dates (above) that happens when CachyOS's FEX or `patches/FEX/` change, not at
-  every release, and the ARMv8.0 and ARMv8.1 builds share the cache. build.sh stops if Proton's Makefile
-  no longer passes FEX that commit. From Armada (`.../FEX/0006`-`0010`).
+  fixes (or `0006`'s check) would keep their bugs. FEX prunes a game's cache of other commits when the
+  game starts; with build.sh's commit dates (above) that happens when CachyOS's FEX or `patches/FEX/`
+  change, not at every release, and the ARMv8.0 and ARMv8.1 builds share the cache. build.sh stops if
+  Proton's Makefile no longer passes FEX that commit. From Armada (`.../FEX/0006`-`0010`).
 - `FEX/0012`-`0015`: `0012` adds a notification for writes a process makes to its own memory, which
   `wine/0015` calls: before the write it drops the code translated from the target pages and makes them
   writable (Gunfire Reborn). In 32-bit processes `0013` locks the JIT context around that notification's
@@ -122,6 +129,17 @@ commits, so from revision 5 (`dxvk/0001`) DXVK discarded its shader caches after
   written through a NULL pointer: Megabonk with `-force-d3d12` on the RP5 crashed at every start, right after
   creating its device. With the patch it keeps descriptor buffers and draws its first screen. Not in
   vkd3d-proton master as of 2026-12-04; Valve's Proton (ARM64) ships its own vkd3d-proton and still crashes.
+- `vkd3d-proton/0002`: Unreal Engine 5's Nanite culling shader (`NodeAndClusterCull`) gets the fair
+  scheduling hint, on top of the game's own profile. Its persistent workgroups wait on work other workgroups
+  queue, and Turnip gives them forward progress only with the hint: the Adreno 830 hung at the first Nanite
+  scene of Jusant and RoboCop: Rogue City (Armada). From Armada (`.../vkd3d-proton/0002`).
+- `vkd3d-proton/0003`: on Turnip, device creation and `D3D12_FEATURE_FEATURE_LEVELS` accept feature levels up
+  to 12_2, while every cap is still reported as the device has it, so a game that checks a level at start
+  and caps before use takes its fallbacks. A few missing caps held the level down (sparse 2D images on the
+  Adreno 740 and older: 11_1; ROVs on the 830: 12_0; mesh shaders and ray tracing: 12_2): Hades II found no
+  D3D12 adapter, Final Fantasy VII Rebirth stopped at its 12_2 check (Armada). `VKD3D_FEATURE_LEVEL` still
+  sets a level with its caps; `PROTON_AUTO_FEATURE_LEVEL=0` turns this off. From Armada
+  (`.../vkd3d-proton/0001`).
 - `wine/0001`: Wine's mount manager takes `PropertiesChanged` only from UDisks2's objects. Its match named
   no sender, so every property change on the system bus (systemd, NetworkManager, UPower, ...) made it call
   udisks2's `GetManagedObjects` again. Megabonk under Valve's Proton (same match) on the KONKR Pocket FIT
