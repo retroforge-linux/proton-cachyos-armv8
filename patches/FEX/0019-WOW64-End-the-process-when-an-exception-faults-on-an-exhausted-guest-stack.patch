@@ -1,0 +1,57 @@
+From 14881d978f39e9fdda82c03d31d4aea643eecce1 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 19 Dec 2026 11:58:17 -0800
+Subject: [PATCH] WOW64: End the process when an exception faults on an
+ exhausted guest stack
+
+A guest thread that overflows its stack again after the stack overflow
+exception faults in the first page of its stack reservation, which is
+never committed. Raising that fault to the guest pushes the exception on
+the same stack, which faults again, and the recursion goes on until the
+host stack overflows as well; Wine then ends only the thread, and FEX's
+own threads keep the process alive. Stealth Inc 2's launcher overflowed
+its stack this way at its exit and its launch never ended.
+
+End the process with STATUS_STACK_OVERFLOW instead, as Windows does when
+an exception cannot be delivered.
+---
+ Source/Windows/WOW64/Module.cpp | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+index 5880967..3ae599a 100644
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -971,6 +971,15 @@ NTSTATUS BTCpuSuspendLocalThread(HANDLE Thread, ULONG* Count) {
+ }
+ 
+ // Returns true if exception dispatch should be halted and the execution context restored to Ptrs->Context
++// A fault in the first page of a 32-bit thread's stack reservation, which is never committed: the guest's stack
++// is exhausted, and no exception can be pushed on it any more.
++static bool IsGuestStackExhausted(uint64_t FaultAddress) {
++  const auto* Teb = reinterpret_cast<const uint8_t*>(NtCurrentTeb());
++  const auto* Teb32 = Teb + *reinterpret_cast<const LONG*>(Teb + 0x180c);                   // TEB.WowTebOffset
++  const uint64_t DeallocationStack = *reinterpret_cast<const uint32_t*>(Teb32 + 0xe0c); // TEB32.DeallocationStack
++  return DeallocationStack && FaultAddress >= DeallocationStack && FaultAddress < DeallocationStack + FEXCore::Utils::FEX_PAGE_SIZE;
++}
++
+ bool BTCpuResetToConsistentStateImpl(EXCEPTION_POINTERS* Ptrs) {
+   auto* Context = Ptrs->ContextRecord;
+   auto* Exception = Ptrs->ExceptionRecord;
+@@ -1013,6 +1022,13 @@ bool BTCpuResetToConsistentStateImpl(EXCEPTION_POINTERS* Ptrs) {
+         return true;
+       }
+     }
++
++    // Raising this to the guest would push the exception on the exhausted stack, fault again and recurse until the
++    // host stack overflows too, and Wine then ends only the thread. Windows ends the process.
++    if (Thread && IsGuestStackExhausted(FaultAddress)) {
++      LogMan::Msg::EFmt("Guest stack exhausted (fault at {:X}): ending the process", FaultAddress);
++      NtTerminateProcess(NtCurrentProcess(), STATUS_STACK_OVERFLOW);
++    }
+   }
+ 
+   if (Context->Pc == reinterpret_cast<uint64_t>(&FEXCore::Assert::ForcedAssert)) {
+-- 
+2.56.1
+

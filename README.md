@@ -121,6 +121,15 @@ commits, so from revision 5 (`dxvk/0001`) DXVK discarded its shader caches after
   in 1 of 1 (Pocket Max, 2026-12-19). The same deadlock as `0004` in 32-bit processes, which `0015` fixes
   inside the notification; here the exit path takes the list of threads under the mutex and suspends them
   after releasing it, and passes again until none is left. Ours; not in FEX main as of 2026-12-19.
+- `FEX/0019`: in a 32-bit process, a fault in the first page of a thread's stack reservation (never committed:
+  the guest's stack is exhausted) ends the process with `STATUS_STACK_OVERFLOW`, as Windows does when it
+  cannot deliver an exception. FEX raised it to the guest, which pushed it on the same stack, faulted again,
+  and recursed until the host stack overflowed too; Wine then ends only the thread, and FEX's `FEX:DiskCache`
+  thread kept the process alive with nothing left to run. Stealth Inc 2's launcher (`settings.exe`,
+  wxPython 2.9) overflows its stack that way at its exit (its handler continues the non-continuable
+  `STATUS_SXS_EARLY_DEACTIVATION` that wxPython's activation context, left active, causes; Windows raises it
+  too), and its launch never ended. With the patch the process ends at once (Pocket Max, 2026-12-19). Ours;
+  not in FEX main as of 2026-12-19.
 - `proton/0001`: Proton's `FEX_Config.json` turns on FEX's `StrictInProcessSplitLocks`. arm64 has no atomic
   that crosses a 16-byte boundary, so an x86 one that does is emulated as two halves, which tear when threads
   race on it; with this on, the kernel's unaligned-atomic emulation does only those under one lock. Mafia:

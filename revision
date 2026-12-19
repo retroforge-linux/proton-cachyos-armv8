@@ -18,5 +18,6 @@
 #    vkd3d-proton: fair scheduling for UE5 Nanite, feature levels up to 12_2 on Turnip
 #    (patches/vkd3d-proton/0002-0003); DXVK: buffered shader cache reads (patches/dxvk/0002-0003).
 # 9: ARM64EC suspends the other threads at process exit with FEX's thread creation mutex released
-#    (patches/FEX/0018): the Paradox Launcher's installer hung at its exit.
+#    (patches/FEX/0018): the Paradox Launcher's installer hung at its exit. A 32-bit thread whose
+#    stack is exhausted ends its process (0019): Stealth Inc 2's launcher stayed half-dead at its exit.
 9
