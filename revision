@@ -20,4 +20,5 @@
 # 9: ARM64EC suspends the other threads at process exit with FEX's thread creation mutex released
 #    (patches/FEX/0018): the Paradox Launcher's installer hung at its exit. A 32-bit thread whose
 #    stack is exhausted ends its process (0019): Stealth Inc 2's launcher stayed half-dead at its exit.
+#    vkd3d-proton: reserved resources without sparse residency (patches/vkd3d-proton/0004-0005).
 9

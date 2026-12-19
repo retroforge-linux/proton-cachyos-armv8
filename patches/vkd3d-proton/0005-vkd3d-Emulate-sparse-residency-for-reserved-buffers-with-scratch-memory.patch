@@ -1,0 +1,235 @@
+From e60955f3cc50e475c423215ab4caf1904ff1a05a Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 19 Dec 2026 14:49:03 -0800
+Subject: [PATCH 2/2] vkd3d: Emulate sparse residency for reserved buffers with
+ scratch memory.
+
+Turnip on the Adreno 6xx binds sparse memory, but cannot leave pages
+unbound: the kernel driver needs the SMMU's PRR to drop accesses to
+them, and on the SM8250 the hypervisor resets the SoC when that register
+is touched. Without residency a reserved buffer could only be backed
+whole, and Assassin's Creed Mirage reserves 2.7 GB of buffers on a
+device with 7.5 GB of RAM.
+
+Create reserved buffers with sparse binding only, bind them entirely to
+one megabyte of scratch memory, and bind unmapped tiles back to that
+scratch instead of to nothing. Only the tiles the application maps take
+memory. Reads from unmapped tiles return whatever was last written to
+the scratch, as tiled resources tier 1 allows.
+---
+ libs/vkd3d/command.c       | 33 ++++++++++++++++++++-
+ libs/vkd3d/device.c        | 16 +++++++++++
+ libs/vkd3d/resource.c      | 59 ++++++++++++++++++++++++++++++++++----
+ libs/vkd3d/vkd3d_private.h |  6 ++++
+ 4 files changed, 107 insertions(+), 7 deletions(-)
+
+diff --git a/libs/vkd3d/command.c b/libs/vkd3d/command.c
+index c97af6a..968df95 100644
+--- a/libs/vkd3d/command.c
++++ b/libs/vkd3d/command.c
+@@ -26135,7 +26135,16 @@ static void d3d12_command_queue_bind_sparse(struct d3d12_command_queue *command_
+ 
+     if (d3d12_resource_is_buffer(dst_resource))
+     {
+-        if (!(memory_binds = vkd3d_malloc(count * sizeof(*memory_binds))))
++        unsigned int buffer_bind_capacity = count;
++
++        /* Emulated residency: an unmapped range becomes scratch-sized binds, at most one per tile. */
++        if (d3d12_device_emulates_sparse_residency(command_queue->device))
++        {
++            for (i = 0, buffer_bind_capacity = 0; i < count; i++)
++                buffer_bind_capacity += bind_ranges[i].tile_count;
++        }
++
++        if (!(memory_binds = vkd3d_malloc(buffer_bind_capacity * sizeof(*memory_binds))))
+         {
+             ERR("Failed to allocate sparse memory bind info.\n");
+             goto cleanup;
+@@ -26220,6 +26229,27 @@ static void d3d12_command_queue_bind_sparse(struct d3d12_command_queue *command_
+                 const struct d3d12_sparse_tile *last_tile = &tile[bind->tile_count - 1];
+                 VkSparseMemoryBind *vk_bind;
+ 
++                if (bind->vk_memory == VK_NULL_HANDLE && d3d12_device_emulates_sparse_residency(command_queue->device))
++                {
++                    /* Without residency the range stays bound: to the scratch instead of to nothing. */
++                    VkDeviceSize offset = tile->buffer.offset;
++                    VkDeviceSize end = last_tile->buffer.offset + last_tile->buffer.length;
++
++                    while (offset < end)
++                    {
++                        vk_bind = &memory_binds[buffer_info->bindCount++];
++                        vk_bind->resourceOffset = offset;
++                        vk_bind->size = min(VKD3D_SPARSE_SCRATCH_SIZE, end - offset);
++                        vk_bind->memory = command_queue->device->sparse_scratch.vk_memory;
++                        vk_bind->memoryOffset = 0;
++                        vk_bind->flags = 0;
++                        offset += vk_bind->size;
++                    }
++
++                    processed_tiles = bind->tile_count;
++                    goto buffer_bound;
++                }
++
+                 assert(buffer_info->bindCount < count);
+ 
+                 vk_bind = &memory_binds[buffer_info->bindCount++];
+@@ -26286,6 +26316,7 @@ static void d3d12_command_queue_bind_sparse(struct d3d12_command_queue *command_
+                 processed_tiles = 1u;
+             }
+ 
++buffer_bound:
+             for (j = 0; j < processed_tiles; j++)
+             {
+                 tile[j].vk_memory = bind->vk_memory;
+diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
+index 0307d83..9257a18 100644
+--- a/libs/vkd3d/device.c
++++ b/libs/vkd3d/device.c
+@@ -3995,6 +3995,9 @@ static void d3d12_device_destroy(struct d3d12_device *device)
+     if (device->internal_sparse_queue)
+         d3d12_device_unmap_vkd3d_queue(device->internal_sparse_queue, NULL);
+ 
++    if (device->sparse_scratch.vk_memory)
++        vkd3d_free_device_memory(device, &device->sparse_scratch);
++
+     for (i = 0; i < VKD3D_SCRATCH_POOL_KIND_COUNT; i++)
+         for (j = 0; j < device->scratch_pools[i].scratch_buffer_count; j++)
+             d3d12_device_destroy_scratch_buffer(device, &device->scratch_pools[i].scratch_buffers[j]);
+@@ -10672,6 +10675,19 @@ static void vkd3d_scratch_pool_init(struct d3d12_device *device)
+             VKD3D_SCRATCH_BUFFER_COUNT_INDIRECT_PREPROCESS;
+ }
+ 
++/* Sparse binding without residency (Turnip on Adreno 6xx, whose kernel driver cannot drop accesses to unmapped
++ * pages): reserved buffers are still bound sparsely, with their unmapped tiles bound to scratch memory, so only
++ * the tiles the application maps take memory. Reads from unmapped tiles return whatever was last written to the
++ * scratch, which tiled resources tier 1 allows. */
++bool d3d12_device_emulates_sparse_residency(struct d3d12_device *device)
++{
++    const VkPhysicalDeviceFeatures *features = &device->device_info.features2.features;
++
++    return features->sparseBinding && !features->sparseResidencyBuffer &&
++            device->queue_families[VKD3D_QUEUE_FAMILY_SPARSE_BINDING] &&
++            device->queue_families[VKD3D_QUEUE_FAMILY_SPARSE_BINDING]->queue_count;
++}
++
+ static HRESULT d3d12_device_create_sparse_init_timeline(struct d3d12_device *device)
+ {
+     if (!device->queue_families[VKD3D_QUEUE_FAMILY_SPARSE_BINDING])
+diff --git a/libs/vkd3d/resource.c b/libs/vkd3d/resource.c
+index e2eb4d2..25f7ded 100644
+--- a/libs/vkd3d/resource.c
++++ b/libs/vkd3d/resource.c
+@@ -236,9 +236,9 @@ HRESULT vkd3d_create_buffer(struct d3d12_device *device,
+ 
+     if (sparse_resource)
+     {
+-        buffer_info.flags |= VK_BUFFER_CREATE_SPARSE_BINDING_BIT |
+-                VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT |
+-                VK_BUFFER_CREATE_SPARSE_ALIASED_BIT;
++        buffer_info.flags |= VK_BUFFER_CREATE_SPARSE_BINDING_BIT;
++        if (!d3d12_device_emulates_sparse_residency(device))
++            buffer_info.flags |= VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT | VK_BUFFER_CREATE_SPARSE_ALIASED_BIT;
+         buffer_info.size = adjust_sparse_buffer_size(buffer_info.size);
+ 
+         if (device->device_info.buffer_device_address_allocation_alignment_features.bufferDeviceAddressAllocationAlignment)
+@@ -3541,7 +3541,53 @@ static HRESULT d3d12_resource_init_page_table(struct d3d12_resource *resource,
+ 
+     explicit_init = d3d12_device_requires_explicit_sparse_init(device);
+ 
+-    if (d3d12_resource_is_buffer(resource))
++    if (d3d12_resource_is_buffer(resource) && d3d12_device_emulates_sparse_residency(device))
++    {
++        /* Without residency the whole buffer must be bound before use: bind it to the scratch. */
++        VkDeviceSize size = align64(resource->desc.Width, VKD3D_TILE_SIZE), offset;
++        unsigned int count = (size + VKD3D_SPARSE_SCRATCH_SIZE - 1) / VKD3D_SPARSE_SCRATCH_SIZE;
++
++        if (!(vk_queue = vkd3d_queue_acquire(device->internal_sparse_queue)))
++        {
++            ERR("Failed to acquire queue %p.\n", device->internal_sparse_queue);
++            return E_FAIL;
++        }
++
++        if (!device->sparse_scratch.vk_memory)
++        {
++            VK_CALL(vkGetBufferMemoryRequirements(device->vk_device, resource->res.vk_buffer, &memory_requirements));
++            if (FAILED(hr = vkd3d_allocate_device_memory(device, align64(VKD3D_SPARSE_SCRATCH_SIZE, memory_requirements.alignment),
++                    0, memory_requirements.memoryTypeBits, NULL, false, &device->sparse_scratch)))
++            {
++                ERR("Failed to allocate sparse scratch memory, hr %#x.\n", hr);
++                vkd3d_queue_release(device->internal_sparse_queue);
++                return hr;
++            }
++            WARN("Sparse residency is emulated: unmapped tiles of reserved buffers are bound to scratch memory.\n");
++        }
++        vkd3d_queue_release(device->internal_sparse_queue);
++        vk_queue = VK_NULL_HANDLE;
++
++        if (!(opaque_binds = vkd3d_calloc(count, sizeof(*opaque_binds))))
++            return E_OUTOFMEMORY;
++
++        for (i = 0, offset = 0; i < count; i++, offset += VKD3D_SPARSE_SCRATCH_SIZE)
++        {
++            opaque_binds[i].resourceOffset = offset;
++            opaque_binds[i].size = min(VKD3D_SPARSE_SCRATCH_SIZE, size - offset);
++            opaque_binds[i].memory = device->sparse_scratch.vk_memory;
++            opaque_binds[i].memoryOffset = 0;
++        }
++
++        memset(&buffer_bind_info, 0, sizeof(buffer_bind_info));
++        buffer_bind_info.buffer = resource->res.vk_buffer;
++        buffer_bind_info.bindCount = count;
++        buffer_bind_info.pBinds = opaque_binds;
++
++        bind_info.bufferBindCount = 1;
++        bind_info.pBufferBinds = &buffer_bind_info;
++    }
++    else if (d3d12_resource_is_buffer(resource))
+     {
+         if (explicit_init)
+         {
+@@ -4811,8 +4857,9 @@ HRESULT d3d12_resource_create_reserved(struct d3d12_device *device,
+      * (Assassin's Creed Mirage names a reserved UAV buffer it never got). Back the whole resource instead,
+      * as for formats without sparse support below: tile mapping updates are ignored on such fallback
+      * resources. */
+-    if (!device->device_info.features2.features.sparseResidencyBuffer ||
+-            !device->device_info.features2.features.sparseResidencyImage2D)
++    if ((!device->device_info.features2.features.sparseResidencyBuffer ||
++            !device->device_info.features2.features.sparseResidencyImage2D) &&
++            !(desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && d3d12_device_emulates_sparse_residency(device)))
+     {
+         FIXME_ONCE("Tiled resources are not supported, falling back to committed resources. VRAM bloat expected.\n");
+         TRACE("Reserved resource as committed: dimension %u, width %"PRIu64", height %u, layers %u, levels %u.\n",
+diff --git a/libs/vkd3d/vkd3d_private.h b/libs/vkd3d/vkd3d_private.h
+index 38977c2..a066611 100644
+--- a/libs/vkd3d/vkd3d_private.h
++++ b/libs/vkd3d/vkd3d_private.h
+@@ -68,6 +68,9 @@
+ #define VKD3D_MIN_SAMPLER_DESCRIPTOR_COUNT D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE
+ 
+ #define VKD3D_TILE_SIZE (65536ull)
++/* Unmapped tiles of reserved buffers on devices without sparse residency are bound to this much scratch memory,
++ * in pieces of at most this size. */
++#define VKD3D_SPARSE_SCRATCH_SIZE (1024ull * 1024ull)
+ 
+ /* Align all buffers to 256 to meet requirements for RTAS. Native drivers don't do this,
+  * but intended interactions are unclear. This is the maximum allowed buffer alignment
+@@ -3759,6 +3762,7 @@ struct vkd3d_queue
+ };
+ 
+ VkQueue vkd3d_queue_acquire(struct vkd3d_queue *queue);
++bool d3d12_device_emulates_sparse_residency(struct d3d12_device *device);
+ HRESULT vkd3d_queue_create(struct d3d12_device *device, uint32_t family_index, uint32_t queue_index,
+         const VkQueueFamilyProperties *properties, struct vkd3d_queue **queue);
+ void vkd3d_set_queue_out_of_band(struct d3d12_device *device, struct vkd3d_queue *queue, VkOutOfBandQueueTypeNV type);
+@@ -5928,6 +5932,8 @@ struct d3d12_device
+     struct vkd3d_null_rtas_allocation null_rtas_allocation;
+ 
+     struct vkd3d_queue *internal_sparse_queue;
++    /* Emulated buffer residency: what unmapped tiles of reserved buffers are bound to. */
++    struct vkd3d_device_memory_allocation sparse_scratch;
+     VkSemaphore sparse_init_timeline;
+     uint64_t sparse_init_timeline_value;
+ 
+-- 
+2.56.1
+

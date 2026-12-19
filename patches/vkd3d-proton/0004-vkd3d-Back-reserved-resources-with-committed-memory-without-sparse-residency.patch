@@ -1,0 +1,50 @@
+From 9fbbd714f69041ef5c70255016fdb360d3ad1573 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 19 Dec 2026 13:53:29 -0800
+Subject: [PATCH 1/2] vkd3d: Back reserved resources with committed memory when
+ the device has no sparse residency.
+
+Without sparse residency CreateReservedResource fails. Games that
+require feature level 12_0 create reserved resources without checking
+the tiled resources tier, which VKD3D_FEATURE_LEVEL raises to tier 2 for
+them anyway: Assassin's Creed Mirage creates a reserved UAV buffer and
+names it without checking the result, and crashed on the Adreno 650,
+whose kernel driver offers sparse binding but no partially resident
+pages.
+
+Create them as committed resources, as is already done for formats
+without sparse support. Tile mapping updates are ignored on such
+fallback resources, so the whole resource stays backed.
+---
+ libs/vkd3d/resource.c | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/libs/vkd3d/resource.c b/libs/vkd3d/resource.c
+index 85f3088..e2eb4d2 100644
+--- a/libs/vkd3d/resource.c
++++ b/libs/vkd3d/resource.c
+@@ -4806,6 +4806,21 @@ HRESULT d3d12_resource_create_reserved(struct d3d12_device *device,
+     struct d3d12_resource *object;
+     HRESULT hr;
+ 
++    /* Without sparse residency a reserved resource cannot be created. Games that require feature level
++     * 12_0 create them without checking the tier, and VKD3D_FEATURE_LEVEL reports tier 2 for them anyway
++     * (Assassin's Creed Mirage names a reserved UAV buffer it never got). Back the whole resource instead,
++     * as for formats without sparse support below: tile mapping updates are ignored on such fallback
++     * resources. */
++    if (!device->device_info.features2.features.sparseResidencyBuffer ||
++            !device->device_info.features2.features.sparseResidencyImage2D)
++    {
++        FIXME_ONCE("Tiled resources are not supported, falling back to committed resources. VRAM bloat expected.\n");
++        TRACE("Reserved resource as committed: dimension %u, width %"PRIu64", height %u, layers %u, levels %u.\n",
++                desc->Dimension, desc->Width, desc->Height, desc->DepthOrArraySize, desc->MipLevels);
++        return d3d12_resource_create_reserved_fallback(device, desc, initial_state,
++                optimized_clear_value, num_castable_formats, castable_formats, resource);
++    }
++
+     if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D)
+     {
+         format = vkd3d_get_format(device, desc->Format, !!(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL));
+-- 
+2.56.1
+

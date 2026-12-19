@@ -157,6 +157,17 @@ commits, so from revision 5 (`dxvk/0001`) DXVK discarded its shader caches after
   D3D12 adapter, Final Fantasy VII Rebirth stopped at its 12_2 check (Armada). `VKD3D_FEATURE_LEVEL` still
   sets a level with its caps; `PROTON_AUTO_FEATURE_LEVEL=0` turns this off. From Armada
   (`.../vkd3d-proton/0001`).
+- `vkd3d-proton/0004`, `0005`: reserved (tiled) resources on a device without sparse residency, which is Turnip
+  on the Adreno 6xx: the kernel driver needs the SMMU's PRR for unbound pages, and on the SM8250 the hypervisor
+  resets the SoC when that register is even read (Pocket Max, 2026-12-19). `CreateReservedResource` failed, and
+  Assassin's Creed Mirage, which needs feature level 12_0 (forced per game, which also reports tiled resources
+  tier 2), named the buffer it never got and crashed. `0004` backs reserved textures with whole memory, as
+  vkd3d-proton already does for formats without sparse support (Mirage's come to about 160 MB). `0005` keeps
+  reserved buffers sparse: created with sparse binding only, bound entirely to 1 MiB of scratch memory, and
+  unmapped tiles bound back to it, so only mapped tiles take memory (Mirage reserves 2.7 GB of buffers; whole,
+  they ran the 7.5 GB device out of memory). Reads from unmapped tiles return what was last written to the
+  scratch, as tier 1 allows. Mirage then reached its menus at the lowest settings; at its high defaults it
+  still ran out of memory. Ours.
 - `wine/0001`: Wine's mount manager takes `PropertiesChanged` only from UDisks2's objects. Its match named
   no sender, so every property change on the system bus (systemd, NetworkManager, UPower, ...) made it call
   udisks2's `GetManagedObjects` again. Megabonk under Valve's Proton (same match) on the KONKR Pocket FIT
