@@ -17,4 +17,6 @@
 #    and its disk cache keyed on its commit, which build.sh now keeps from build to build.
 #    vkd3d-proton: fair scheduling for UE5 Nanite, feature levels up to 12_2 on Turnip
 #    (patches/vkd3d-proton/0002-0003); DXVK: buffered shader cache reads (patches/dxvk/0002-0003).
-8
+# 9: ARM64EC suspends the other threads at process exit with FEX's thread creation mutex released
+#    (patches/FEX/0018): the Paradox Launcher's installer hung at its exit.
+9

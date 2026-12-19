@@ -1,0 +1,110 @@
+From 41b49c555e28e9a414430b0fd5abaccd018f66d4 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 19 Dec 2026 10:52:15 -0800
+Subject: [PATCH] ARM64EC: Suspend threads at process exit without holding the
+ thread creation mutex
+
+At process exit the exiting thread suspends every other thread while it
+holds ThreadCreationMutex. Wine's NtSuspendThread waits for the thread to
+stop, and a thread in a memory notification runs inside a syscall
+callback, where Wine defers the suspend until the notification returns.
+When that notification is waiting for the mutex, both wait for ever:
+msiexec hung this way at the end of the Paradox Launcher install
+(Cities: Skylines).
+
+Take the list of threads under the mutex, release it, then suspend
+them, and repeat until a pass finds no thread left to suspend.
+---
+ Source/Windows/ARM64EC/Module.cpp | 46 ++++++++++++++++---------------
+ 1 file changed, 24 insertions(+), 22 deletions(-)
+
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+index 562e72b..a88b73c 100644
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -7,6 +7,7 @@ $end_info$
+ */
+ 
+ #include <FEXCore/fextl/fmt.h>
++#include <FEXCore/fextl/vector.h>
+ #include <FEXCore/Core/X86Enums.h>
+ #include <FEXCore/Core/SignalDelegator.h>
+ #include <FEXCore/Core/Context.h>
+@@ -50,6 +51,7 @@ $end_info$
+ #include "BTInterface.h"
+ #include "Windows/Common/SHMStats.h"
+ 
++#include <algorithm>
+ #include <cstdint>
+ #include <cstdio>
+ #include <type_traits>
+@@ -844,44 +846,44 @@ NTSTATUS ProcessInit() {
+ }
+ 
+ static void SuspendAllThreads() {
+-  // Pulse suspending with lock to ensure threads exit.
++  // Suspend every other thread with the thread creation mutex released: Wine's NtSuspendThread waits for the thread to
++  // stop, and a thread in a memory notification stops only once the notification returns, which may need that mutex.
++  // Threads created in the meantime are found by the next pass.
+   const auto CurrentThread = GetCurrentThreadId();
++  fextl::vector<DWORD> Suspended;
+   while (true) {
+-    bool AllSuspended = true;
++    fextl::vector<std::pair<DWORD, HANDLE>> ToSuspend;
+     {
+-      // Hold the thread creation mutex so none are created while we're suspending.
+       std::scoped_lock Lock(ThreadCreationMutex);
+       for (auto& Thread : Threads) {
+-        bool Self = Thread.first == CurrentThread;
+-        if (Self) {
+-          // Don't suspend self.
++        if (Thread.first == CurrentThread || std::find(Suspended.begin(), Suspended.end(), Thread.first) != Suspended.end()) {
+           continue;
+         }
+ 
+-        auto FrontendData = GetFrontendThreadData(Thread.second);
+-        ULONG SuspendCount {};
+-        RtlWow64SuspendThread(*FrontendData->ThreadHandle, &SuspendCount);
+-
+-        if (SuspendCount != 0) {
+-          // This will wait for the thread to be suspended. Only execute if we know the thread /should/ be suspended.
+-          // SuspendCount may saturate to max, but we don't care here.
+-          CONTEXT TmpContext;
+-          TmpContext.ContextFlags = CONTEXT_CONTROL;
+-          NtGetContextThread(*FrontendData->ThreadHandle, &TmpContext);
++        HANDLE Handle {};
++        if (NT_SUCCESS(NtDuplicateObject(NtCurrentProcess(), *GetFrontendThreadData(Thread.second)->ThreadHandle, NtCurrentProcess(),
++                                         &Handle, 0, 0, DUPLICATE_SAME_ACCESS))) {
++          ToSuspend.emplace_back(Thread.first, Handle);
+         } else {
+-          // Wasn't suspended.
+-          AllSuspended = false;
++          Suspended.push_back(Thread.first);
+         }
+       }
+     }
+ 
+-    if (AllSuspended) {
+-      // All threads suspended, free to continue.
++    if (ToSuspend.empty()) {
+       break;
+     }
+ 
+-    // Wait a second to let threads catch up.
+-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
++    for (auto [ThreadTID, Handle] : ToSuspend) {
++      ULONG SuspendCount {};
++      RtlWow64SuspendThread(Handle, &SuspendCount);
++      // Wait for the thread to stop, should the suspend not have waited for it.
++      CONTEXT TmpContext;
++      TmpContext.ContextFlags = CONTEXT_CONTROL;
++      NtGetContextThread(Handle, &TmpContext);
++      NtClose(Handle);
++      Suspended.push_back(ThreadTID);
++    }
+   }
+ }
+ 
+-- 
+2.56.1
+

@@ -113,6 +113,14 @@ commits, so from revision 5 (`dxvk/0001`) DXVK discarded its shader caches after
 - `FEX/0017`: a retired code buffer's block-link pages are freed again; FEX-2511's allocator change leaked
   them at every code buffer replacement, and the DDO updater grew to about 9 GB of RAM and swap instead of
   1.7 GB (Armada). From Armada (`.../FEX/0024`).
+- `FEX/0018`: in a 64-bit (ARM64EC) process, the exiting thread suspends the others with FEX's thread
+  creation mutex released. It held the mutex while suspending them, and Wine's `NtSuspendThread` waits for
+  the thread to stop; a thread in a memory notification stops only once the notification returns, and one
+  waiting there for the mutex never did, so both waited for ever. The Paradox Launcher's installer
+  (`msiexec`, Cities: Skylines' first launch) hung at its exit in 2 of 2 runs, and with this patch finished
+  in 1 of 1 (Pocket Max, 2026-12-19). The same deadlock as `0004` in 32-bit processes, which `0015` fixes
+  inside the notification; here the exit path takes the list of threads under the mutex and suspends them
+  after releasing it, and passes again until none is left. Ours; not in FEX main as of 2026-12-19.
 - `proton/0001`: Proton's `FEX_Config.json` turns on FEX's `StrictInProcessSplitLocks`. arm64 has no atomic
   that crosses a 16-byte boundary, so an x86 one that does is emulated as two halves, which tear when threads
   race on it; with this on, the kernel's unaligned-atomic emulation does only those under one lock. Mafia:
