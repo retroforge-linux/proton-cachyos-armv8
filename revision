@@ -21,4 +21,7 @@
 #    (patches/FEX/0018): the Paradox Launcher's installer hung at its exit. A 32-bit thread whose
 #    stack is exhausted ends its process (0019): Stealth Inc 2's launcher stayed half-dead at its exit.
 #    vkd3d-proton: reserved resources without sparse residency (patches/vkd3d-proton/0004-0005).
-9
+# 10: upstream's commits where upstream has the fix: FEX's processor count is FEX's 9e159d335 (FEX-2612.1)
+#    instead of Armada's (patches/FEX/0003); FEX/0004, wine/0002 and wine/0016 are FEX's 74270a77e and
+#    WineHQ's c5a96a0b and 80e1217aa0 as they are.
+10

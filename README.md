@@ -60,15 +60,14 @@ commits, so from revision 5 (`dxvk/0001`) DXVK discarded its shader caches after
   #6015): Immortals Fenyx Rising froze at its calibration screen (Armada), STAR WARS Squadrons ran into its
   own unpatched code (DroidDeck). From Armada (`.../FEX/0003`); DroidDeck's `0049` is the same fix. Not in
   FEX main as of 2026-12-16.
-- `FEX/0003`: FEX leaves Wine's processor count (`SYSTEM_CPU_INFORMATION.MaximumProcessors`, which
-  `GetSystemInfo` returns) as Wine set it. FEX-2611 set it to CPUID leaf 1's count plus one, one more than
-  `SystemBasicInformation` and the affinity mask report: Dyson Sphere Program overflowed its stack (FEX issue
-  #6228), Divinity: Original Sin Enhanced Edition crashed at start (Armada). FEX's fix (0188aff2b, in
-  FEX-2612.1) drops the plus one; this one, from Armada (`.../FEX/0005`), drops FEX's value, so the count is
-  always Wine's own for the process (`WINE_CPU_TOPOLOGY` included), as `SystemBasicInformation` and the
-  affinity masks give it. FEX's CPUID count is the number of processor keys wineboot wrote when the session
-  started, the same number unless the topology changed since. Once CachyOS's FEX has FEX's fix this stops
-  applying: drop it.
+- `FEX/0003`: FEX's 9e159d335, as is (the FEX-2612.1 backport of 0188aff2b, PR #6229): the processor count
+  FEX gives Wine (`SYSTEM_CPU_INFORMATION.MaximumProcessors`, which `GetSystemInfo` returns) is CPUID leaf
+  1's count, without the one FEX-2611 added, so it matches `SystemBasicInformation` and the affinity mask:
+  Dyson Sphere Program overflowed its stack (FEX issue #6228), Divinity: Original Sin Enhanced Edition
+  crashed at start (Armada). It replaces Armada's patch (`.../FEX/0005`), which kept Wine's own count instead;
+  FEX's CPUID count is the number of processor keys wineboot wrote, so the two differ only if the topology
+  changed after that (`WINE_CPU_TOPOLOGY`, which RetroForge does not set). Once CachyOS's FEX has it this
+  stops applying: drop it.
 - `FEX/0004`: FEX's 74270a77e (FEX issue #6216), as is: in a 32-bit game, a thread suspended inside one of
   FEX's memory notifications no longer keeps FEX's thread creation mutex and hangs the process (a 32-bit
   Unity game playing video froze in 5 of 12 runs). In FEX main, not in FEX-2612.1. Armada found that it alone
@@ -175,13 +174,14 @@ commits, so from revision 5 (`dxvk/0001`) DXVK discarded its shader caches after
   stopped polling systemd every 3 s, the rest from NetworkManager scans and fan telemetry. With the patch
   only udisks2's own changes reach it. Not in WineHQ master or Valve's Wine as of 2026-11-27.
 - `wine/0002`: `GetNativeSystemInfo` in an x86-64 process on arm64 reports an AMD64 machine, as Windows does
-  (WineHQ c5a96a0b, by Brendan Shanks; not in CachyOS's Wine; via Armada's `.../wine/0001`). EA's Steam
-  launcher then injects its overlay through kernel32's native `LoadLibraryW`, which `0013` redirects: the two
-  go together.
+  (WineHQ c5a96a0b, MR !10210, by Brendan Shanks, as is; in wine-11.4, not in CachyOS's or Valve's Wine 11).
+  EA's Steam launcher then injects its overlay through kernel32's native `LoadLibraryW`, which `0013`
+  redirects: the two go together.
 - `wine/0003`: the x86-64 half of ARM64EC exception dispatch hands `Wow64PrepareForException` the exception
   record at the offset it now has; `KiUserExceptionDispatcher`'s context grew from 0x4d0 to 0x670 bytes
   (a721639db8) and the hook got a pointer into the context. Diablo II: Resurrected's loader stopped at a
-  breakpoint (Armada, with `FEX/0005`). WineHQ master has the same line. From Armada (`.../wine/0002`).
+  breakpoint (Armada, with `FEX/0005`). WineHQ master grew the context too (fc0d79cf5b) but still passes
+  the old offset; no merge request yet. From Armada (`.../wine/0002`).
 - `wine/0004`: ARM64EC's `NtGetContextThread` fails a NULL context with `STATUS_ACCESS_VIOLATION`, as Windows
   does, instead of faulting in ntdll: Crash Bandicoot N. Sane Trilogy calls `GetThreadContext` that way
   seven seconds after its title screen and died. By 66sam (DroidDeck-Proton PR 24), via Armada
@@ -227,8 +227,9 @@ commits, so from revision 5 (`dxvk/0001`) DXVK discarded its shader caches after
 - `wine/0016`: the ARM64EC process breakpoint's handler steps over its `brk` through the context's Rip (0xf8
   in the AMD64-layout context ARM64EC handlers get) instead of 0x108, which there is in the FP save area.
   With a debug port set at start the breakpoint was raised again forever: Metal Gear Solid V: Ground Zeroes,
-  which debugs a copy of itself, never left its splash screen. By xXJSONDeruloXx, DroidDeck-Proton's
-  `patches/wine-hotfixes/pending/ntdll-arm64ec-process-breakpoint-rip.patch`.
+  which debugs a copy of itself, never left its splash screen. WineHQ 80e1217aa0, MR !11894, by Jacek Caban,
+  as is (in wine-11.18, not in CachyOS's or Valve's Wine 11); it replaces DroidDeck-Proton's copy of the
+  same fix (`patches/wine-hotfixes/pending/ntdll-arm64ec-process-breakpoint-rip.patch`, xXJSONDeruloXx).
 - `wine/0017`: in x86 processes (x86-64 and 32-bit), wineserver writes what `process_vm_writev` refuses
   through the target thread's `/proc/<pid>/task/<tid>/mem`, and where that fails, again with the thread
   attached with ptrace: a kernel with `CONFIG_PROC_MEM_FORCE_PTRACE` (mainline's default, RetroForge's)

@@ -1,4 +1,4 @@
-From 5a5055841c2947fb4cd3157a5b8adaae5d54ed0b Mon Sep 17 00:00:00 2001
+From c5a96a0b6c635995718602ca0d0792833de1f46f Mon Sep 17 00:00:00 2001
 From: Brendan Shanks <bshanks@codeweavers.com>
 Date: Fri, 27 Feb 2026 12:15:33 -0800
 Subject: [PATCH] kernelbase: Fix GetNativeSystemInfo() in an x86_64 process on
@@ -9,10 +9,10 @@ Subject: [PATCH] kernelbase: Fix GetNativeSystemInfo() in an x86_64 process on
  1 file changed, 7 insertions(+), 9 deletions(-)
 
 diff --git a/dlls/kernelbase/memory.c b/dlls/kernelbase/memory.c
-index 8c2d354..91bc69f 100644
+index 9e3b5a40edd..1dd029169f5 100644
 --- a/dlls/kernelbase/memory.c
 +++ b/dlls/kernelbase/memory.c
-@@ -237,18 +237,16 @@ void WINAPI DECLSPEC_HOTPATCH GetNativeSystemInfo( SYSTEM_INFO *si )
+@@ -208,18 +208,16 @@ void WINAPI DECLSPEC_HOTPATCH GetNativeSystemInfo( SYSTEM_INFO *si )
  {
      SYSTEM_BASIC_INFORMATION basic_info;
      SYSTEM_CPU_INFORMATION cpu_info;
